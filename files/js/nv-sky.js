@@ -203,5 +203,22 @@
         return `https://alasky.cds.unistra.fr/hips-image-services/hips2fits?${params}`;
     }
 
-    global.NVSky = { MIN, buildGrid, sample, frac, track, coverInterval, maxOverlap, altRange, culmination, conditions, altitudeChart, fieldImageUrl };
+    /**
+     * The current time (JD) if it falls inside this night's grid, else null: the night has not
+     * started yet, or it is a past or future night, so nothing is cut.
+     */
+    function nowCutoff(grid, ms = Date.now()) {
+        const now = A.jdFromMs(ms);
+        return now > grid.start && now < grid.end ? now : null;
+    }
+
+    /** A track whose usable intervals start no earlier than `jd` (null if nothing is left tonight). */
+    function clipFrom(trk, jd) {
+        if (!trk || jd == null) return trk;
+        const intervals = trk.intervals.filter(iv => iv[1] > jd + MIN).map(iv => [Math.max(iv[0], jd), iv[1]]);
+        if (!intervals.length) return null;
+        return { ...trk, intervals, usableHours: intervals.reduce((sum, iv) => sum + (iv[1] - iv[0]) * 24, 0) };
+    }
+
+    global.NVSky = { MIN, buildGrid, sample, frac, track, coverInterval, maxOverlap, altRange, culmination, conditions, altitudeChart, fieldImageUrl, nowCutoff, clipFrom };
 })(window);

@@ -43,6 +43,10 @@
             <div class="container-wide bar">
                 <a class="brand" href="index.html">${LOGO}<span>Nicholas J. McClure<small>Astrophysics &middot; Time-domain astronomy</small></span></a>
                 <nav aria-label="Primary"><ul class="nav-links">${links}</ul></nav>
+                <div class="nav-clock" role="timer" aria-live="off" title="Current time at your observing site (24-hour), with UTC">
+                    <span class="local"><span data-clock="time">--:--:--</span> <small data-clock="zone"></small></span>
+                    <span class="utc"><span data-clock="utc">--:--</span> UTC</span>
+                </div>
                 <button class="menu-toggle" type="button" aria-label="Open menu" aria-expanded="false">
                     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 4.5h14M2 9h14M2 13.5h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
                 </button>
@@ -83,6 +87,46 @@
             const isOpen = header.classList.toggle('menu-open');
             toggle.setAttribute('aria-expanded', String(isOpen));
         });
+    }
+
+    /**
+     * 24-hour clock in the header.  Uses the observing site's time zone from the planner settings
+     * (so it matches the times in the planners), falling back to the browser's zone.
+     */
+    function startClock() {
+        const el = name => document.querySelector(`.nav-clock [data-clock="${name}"]`);
+        const timeEl = el('time');
+        const zoneEl = el('zone');
+        const utcEl = el('utc');
+        if (!timeEl) return;
+        const siteZone = () => {
+            try {
+                const tz = JSON.parse(localStorage.getItem('nv.settings.v2') || 'null')?.site?.tz;
+                if (tz) { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return tz; }
+            } catch { /* missing, blocked or invalid zone */ }
+            return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+        };
+        let zone = siteZone();
+        let formatters = null;
+        const build = () => {
+            formatters = {
+                time: new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }),
+                zone: new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'short' }),
+                utc: new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+            };
+        };
+        build();
+        const tick = () => {
+            // Pick up a site change made in Setup (this tab or another).
+            const current = siteZone();
+            if (current !== zone) { zone = current; build(); }
+            const now = new Date();
+            timeEl.textContent = formatters.time.format(now);
+            zoneEl.textContent = formatters.zone.formatToParts(now).find(p => p.type === 'timeZoneName')?.value || '';
+            utcEl.textContent = formatters.utc.format(now);
+        };
+        tick();
+        setTimeout(() => { tick(); setInterval(tick, 1000); }, 1000 - (Date.now() % 1000));
     }
 
     function renderFooter() {
@@ -168,6 +212,7 @@
     // footer once the rest of the page has been parsed.
     starfield();
     renderHeader();
+    startClock();
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', renderFooter);
     } else {

@@ -40,6 +40,8 @@
         tab: 'shortlist',
         showMarginal: true,
         showRejected: false,
+        hidePast: readHidePast(),
+        cutoff: null,
         sort: 'time',
         search: '',
         limit: PAGE_SIZE,
@@ -60,6 +62,10 @@
     function tz() { return state.settings.site.tz || 'UTC'; }
     function t(jd) { return jd == null ? '—' : A.formatTime(A.msFromJd(jd), tz()); }
     function tUtc(jd) { return jd == null ? '—' : A.formatTime(A.msFromJd(jd), 'UTC'); }
+
+    function readHidePast() {
+        try { return localStorage.getItem('nv.hidePast') !== '0'; } catch { return true; }
+    }
 
     function readPlan() {
         try { return JSON.parse(localStorage.getItem('nv.plan.v1') || '{}') || {}; } catch { return {}; }
@@ -153,7 +159,8 @@
         const check = (jd, edge) => {
             const sun = sample(grid, grid.sunAlt, jd);
             const alt = sample(grid, trk.alt, jd);
-            if (jd < grid.start || jd > grid.end || sun > grid.darkLimit) out.push(`${edge} in twilight or daylight (${t(jd)})`);
+            if (state.cutoff && jd < state.cutoff) out.push(`${edge} already passed (${t(jd)}, now ${t(state.cutoff)})`);
+            else if (jd < grid.start || jd > grid.end || sun > grid.darkLimit) out.push(`${edge} in twilight or daylight (${t(jd)})`);
             else if (alt < grid.minAlt) out.push(`target at ${Math.round(alt)}° (below ${grid.minAlt}°) at ${edge.toLowerCase()} (${t(jd)})`);
             else out.push(`horizon mask blocks the ${edge.toLowerCase()} (${t(jd)})`);
         };
@@ -195,7 +202,8 @@
         }
         r.verdict = r.reasons.some(x => x.level === 'bad') ? 'skip' : r.reasons.some(x => x.level === 'warn') ? 'marginal' : 'go';
         r.score = scoreOf(r);
-        r.id = `${r.key}|${Math.round(r.t * 1440)}`;
+        // Runs are re-placed as the night goes on (Hide past), so they are identified by target, not time.
+        r.id = r.isRun ? `${r.key}|run` : `${r.key}|${Math.round(r.t * 1440)}`;
         return r;
     }
 
@@ -515,7 +523,7 @@
         const end = start + span;
         const center = (start + end) / 2;
         const r = baseResult(target, trk, {
-            kind, t: center, start, end, durationH: span * 24,
+            kind, t: center, start, end, durationH: span * 24, isRun: true,
             contacts: [{ label: 'Run start', jd: start }, { label: 'Run end', jd: end }],
             depth, depthText, magValue: mag,
             magText: s.cls === 'CV' ? `V≈${fmt(mag, 1)} q` : `${s.band || 'V'} ${fmt(s.max, 1)}`,
@@ -551,18 +559,28 @@
     }
 
     function evaluateTarget(target, grid) {
-        const trk = track(grid, target);
+        // With "Hide past" on, time before now is unusable: runs are re-placed in what is left of the
+        // night, and events whose transit / eclipse / rise has already begun drop out.  An event that has
+        // only lost part of its leading baseline stays, with a note.
+        const cut = state.cutoff;
+        const trk = window.NVSky.clipFrom(track(grid, target), cut);
         if (!trk) return [];
-        const out = [];
+        let out = [];
         if (target.kind === 'planet') evalPlanet(target, grid, trk, out);
         else evalVsx(target, grid, trk, out);
+        if (cut) {
+            out = out.filter(r => r.isRun || r.start >= cut - MIN || (r.contacts[0]?.jd ?? r.t) > cut);
+            for (const r of out) {
+                if (!r.isRun && r.start < cut - MIN) r.reasons.push({ level: 'info', text: `Window already open: ${Math.round((r.contacts[0].jd - cut) / MIN)} min of baseline left before ${r.contacts[0].label.charAt(0).toLowerCase()}${r.contacts[0].label.slice(1)}` });
+            }
+        }
         out.forEach(r => { r.trk = trk; });
         return out;
     }
 
     // ------------------------------------------------------------------ compute & render
 
-    function recompute() {
+    function recompute({ keepView = false } = {}) {
         state.computing = true;
         $('list-status').innerHTML = '<span class="spinner"></span> Computing tonight…';
         setTimeout(() => {
@@ -570,13 +588,14 @@
             const s = state.settings;
             state.night = A.night(state.date, s.site, Number(s.site.darkLimit));
             state.grid = buildGrid(state.night, s);
+            state.cutoff = state.hidePast ? window.NVSky.nowCutoff(state.grid) : null;
             const results = [];
             if (state.night.darkHours > 0.25) {
                 for (const target of state.targets) results.push(...evaluateTarget(target, state.grid));
             }
             state.results = results;
             state.computing = false;
-            state.limit = PAGE_SIZE;
+            if (!keepView) state.limit = PAGE_SIZE;
             renderContext();
             renderList();
             renderPlan();
@@ -1144,7 +1163,18 @@
             }
         });
         ['open-setup', 'ctx-site', 'ctx-rig'].forEach(id => $(id).addEventListener('click', () => window.NVSetup.open()));
-        setInterval(() => { if (!state.computing && state.grid) renderList(); }, 5 * 60 * 1000);
+        $('hide-past').checked = state.hidePast;
+        $('hide-past').addEventListener('change', event => {
+            state.hidePast = event.target.checked;
+            try { localStorage.setItem('nv.hidePast', state.hidePast ? '1' : '0'); } catch { /* ignore */ }
+            recompute({ keepView: true });
+        });
+        // Every 5 minutes: drop events that have slipped into the past (or just move the "now" marker).
+        setInterval(() => {
+            if (state.computing || !state.grid) return;
+            if (state.hidePast && window.NVSky.nowCutoff(state.grid) !== null) recompute({ keepView: true });
+            else renderList();
+        }, 5 * 60 * 1000);
     }
 
     async function init() {

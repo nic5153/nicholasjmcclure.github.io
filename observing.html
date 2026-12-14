@@ -84,6 +84,7 @@
                     <div class="right">
                         <label class="check"><input type="checkbox" id="show-marginal" checked> Marginal</label>
                         <label class="check"><input type="checkbox" id="show-rejected"> Rejected</label>
+                        <label class="check" title="Tonight only: count only the time left from now; objects that have set drop out"><input type="checkbox" id="hide-past" checked> Hide past</label>
                         <select class="input" id="filter-set" style="width: 150px;" aria-label="Filters">
                             <option value="LRGB">Filters: LRGB</option>
                             <option value="HaLRGB">Filters: Ha + LRGB</option>
@@ -180,7 +181,7 @@
                     <div>
                         <h3>Worth imaging tonight?</h3>
                         <ul>
-                            <li><strong>Time.</strong> The object must stay above your minimum altitude and horizon mask for at least the minimum time on target while the Sun is below the imaging limit (astronomical darkness by default).</li>
+                            <li><strong>Time.</strong> The object must stay above your minimum altitude and horizon mask for at least the minimum time on target while the Sun is below the imaging limit (astronomical darkness by default). With <em>Hide past</em> on (the default), tonight's list counts only the time left from now and refreshes every 5 minutes, so objects that have set drop out.</li>
                             <li><strong>Framing.</strong> It should fit within 85% of the sensor's field (rotate the camera to match the long axis). Larger objects are marked as mosaics; very small ones are flagged.</li>
                             <li><strong>Signal.</strong> Integration is the luminance time to reach S/N 30 per 2&Prime;&times;2&Prime; element at the object's mean surface brightness, using your sky brightness, airmass and the Moon (Krisciunas &amp; Schaefer 1991) at the best time of night. Galaxy surface brightness comes from OpenNGC; nebulae are floored at 21 mag/arcsec&sup2; because catalogue magnitudes often include embedded stars. Objects beyond the integration limit in Setup are rejected; the same object may become worthwhile on a moonless night.</li>
                         </ul>

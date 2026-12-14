@@ -30,6 +30,8 @@
         tab: 'all',
         showMarginal: true,
         showRejected: false,
+        hidePast: (() => { try { return localStorage.getItem('nv.hidePast') !== '0'; } catch { return true; } })(),
+        cutoff: null,
         sort: 'score',
         search: '',
         limit: PAGE_SIZE,
@@ -172,7 +174,8 @@
     function filterSet() { return state.settings.imaging.filterSet || 'LRGB'; }
 
     function evaluate(o, grid) {
-        const trk = SKY.track(grid, o.ra, o.dec);
+        // With "Hide past" on, only the time left from now counts; objects that have set drop out.
+        const trk = SKY.clipFrom(SKY.track(grid, o.ra, o.dec), state.cutoff);
         if (!trk) return null;
         const s = state.settings;
         const optics = A.optics(s.rig);
@@ -201,7 +204,7 @@
         const reasons = [];
         const minHours = Number(s.imaging.minHours) || 1.5;
         const maxInt = Number(s.imaging.maxIntegration) || 12;
-        if (best < minHours * 0.999) reasons.push({ level: best >= minHours * 0.6 ? 'warn' : 'bad', text: `Only ${A.formatDuration(best)} usable tonight (want ${A.formatDuration(minHours)})` });
+        if (best < minHours * 0.999) reasons.push({ level: best >= minHours * 0.6 ? 'warn' : 'bad', text: `Only ${A.formatDuration(best)} usable ${state.cutoff ? 'for the rest of tonight' : 'tonight'} (want ${A.formatDuration(minHours)})` });
         else reasons.push({ level: 'good', text: `${A.formatDuration(best)} usable, ${t(iv[0])}–${t(iv[1])}, highest ${Math.round(trk.maxAlt)}° at ${t(peak)}` });
         if (frame.kind === 'mosaic') reasons.push({ level: 'bad', text: `${fmt(o.maj, 0)}′ × ${fmt(o.min || o.maj, 0)}′ is larger than the ${fmt(optics.fovW, 0)}′ × ${fmt(optics.fovH, 0)}′ field (${frame.label.toLowerCase()})` });
         else if (frame.kind === 'tight') reasons.push({ level: 'warn', text: 'Fills the whole frame: little room for framing errors' });
@@ -232,15 +235,16 @@
 
     // ------------------------------------------------------------------ compute & list
 
-    function recompute() {
+    function recompute({ keepView = false } = {}) {
         $('list-status').innerHTML = '<span class="spinner"></span> Computing tonight…';
         setTimeout(() => {
             const s = state.settings;
             const darkLimit = Number(s.imaging.darkLimit) || -18;
             state.night = A.night(state.date, s.site, darkLimit);
             state.grid = SKY.buildGrid(state.night, s, { darkLimit });
+            state.cutoff = state.hidePast ? SKY.nowCutoff(state.grid) : null;
             state.results = state.night.darkHours > 0.25 ? allObjects().map(o => evaluate(o, state.grid)).filter(Boolean) : [];
-            state.limit = PAGE_SIZE;
+            if (!keepView) state.limit = PAGE_SIZE;
             CTX.render({ settings: s, night: state.night, darkLimit });
             renderList();
             renderProjects();
@@ -489,7 +493,7 @@
         list.innerHTML = projects.map(p => {
             const r = state.results.find(x => x.id === p.key) || state.results.find(x => x.o.id === p.name);
             const pct = Math.min(100, Math.round((p.capturedHours || 0) / Math.max(p.goalHours || 1, 0.1) * 100));
-            const tonight = r ? `${chip(r.verdict)} <span class="xsmall dim">${t(r.window[0])}–${t(r.window[1])}</span>` : '<span class="xsmall dim">not up tonight</span>';
+            const tonight = r ? `${chip(r.verdict)} <span class="xsmall dim">${t(r.window[0])}–${t(r.window[1])}</span>` : `<span class="xsmall dim">${state.cutoff ? 'done for tonight' : 'not up tonight'}</span>`;
             return `<div class="project" data-project="${esc(p.id)}">
                 <div class="row-between"><button class="btn btn-ghost btn-sm" type="button" data-open-project="${esc(p.id)}" style="padding-left:0;font-weight:700;color:var(--text);">${esc(p.name)}</button><span class="row" style="gap:6px;">${tonight}</span></div>
                 <div class="progress" style="margin:6px 0;"><span style="width:${pct}%"></span></div>
@@ -692,6 +696,18 @@
             }
         });
         ['open-setup', 'ctx-site', 'ctx-rig'].forEach(id => $(id).addEventListener('click', () => window.NVSetup.open()));
+        $('hide-past').checked = state.hidePast;
+        $('hide-past').addEventListener('change', e => {
+            state.hidePast = e.target.checked;
+            try { localStorage.setItem('nv.hidePast', state.hidePast ? '1' : '0'); } catch { /* ignore */ }
+            recompute({ keepView: true });
+        });
+        // Every 5 minutes during the night: re-evaluate from the current time so set objects drop out.
+        setInterval(() => {
+            if (!state.grid) return;
+            if (state.hidePast && SKY.nowCutoff(state.grid) !== null) recompute({ keepView: true });
+            else renderList();
+        }, 5 * 60 * 1000);
     }
 
     async function init() {
