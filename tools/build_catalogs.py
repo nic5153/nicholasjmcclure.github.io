@@ -15,6 +15,7 @@ Usage (standard library only):
 Outputs
     files/data/exoplanets.json  transiting planets (ExoClock + NASA archive)
     files/data/variables.json   eclipsing binaries, pulsators, CVs (AAVSO VSX)
+    files/data/blazars.json     BL Lac objects and variable quasars (AAVSO VSX)
     files/data/dso.json         deep-sky objects (OpenNGC)
 
 Re-run every month or so to pick up new planets and refined ephemerides.
@@ -191,9 +192,9 @@ def build_exoplanets():
 VSX_TYPES = ["EA", "EB", "EW", "RR", "HADS", "DSCT", "SXPHE", "DCEP", "CEP", "CW", "UG", "NL", "AM", "DQ", "IP", "N"]
 
 
-def vizier_tap(query):
+def vizier_tap(query, cache_name="vizier_vsx.json"):
     body = urllib.parse.urlencode({"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "json", "QUERY": " ".join(query.split())}).encode()
-    result = json.loads(fetch_cached("https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync", "vizier_vsx.json", data=body))
+    result = json.loads(fetch_cached("https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync", cache_name, data=body))
     columns = [column["name"] for column in result["metadata"]]
     return [dict(zip(columns, values)) for values in result["data"]]
 
@@ -334,6 +335,78 @@ def build_variables():
     })
 
 
+# --------------------------------------------------------------------------- blazars
+
+BLAZAR_MAX_MAG = 16.5  # brightest catalogued state; fainter blazars are beyond a 150 mm telescope
+
+
+VIZIER_ASU_MIRRORS = ("https://vizier.cds.unistra.fr", "https://vizier.cfa.harvard.edu")
+
+
+def vizier_asu(source, columns, constraints, cache_name):
+    """VizieR ASU (tab-separated) query, trying the Strasbourg site then the CfA mirror."""
+    params = urllib.parse.urlencode({"-source": source, "-out": ",".join(columns), "-out.max": "unlimited", "-oc.form": "d", **constraints})
+    last_error = None
+    for base in VIZIER_ASU_MIRRORS:
+        try:
+            raw = fetch_cached(f"{base}/viz-bin/asu-tsv?{params}", cache_name, timeout=120)
+            break
+        except Exception as error:  # noqa: BLE001 - try the next mirror
+            last_error = error
+            print(f"  {base} failed ({error})", flush=True)
+    else:
+        raise last_error
+    lines = [line for line in raw.decode("utf-8").splitlines() if line.strip() and not line.startswith("#")]
+    header = lines[0].split("\t")
+    rows = []
+    for line in lines[3:]:  # skip header, units and dashes
+        values = [value.strip() for value in line.split("\t")]
+        rows.append(dict(zip(header, values)))
+    return rows
+
+
+def build_blazars():
+    """BL Lac objects and optically violent quasars (VSX types BLLAC, QSO, strongly variable AGN) bright enough to monitor."""
+    print("VizieR B/vsx (blazars) ...", flush=True)
+    columns = ["OID", "Name", "RAJ2000", "DEJ2000", "Type", "l_max", "max", "n_max", "f_min", "l_min", "min", "n_min"]
+    rows = []
+    for vsx_type in ("BLLAC*", "QSO*", "AGN*"):
+        rows += vizier_asu("B/vsx/vsx", columns, {"Type": vsx_type, "max": f"<{BLAZAR_MAX_MAG}", "V": "0", "DEJ2000": f">{MIN_DEC}"},
+                           f"vizier_blazars_{vsx_type.strip('*').lower()}.tsv")
+    print(f"  {len(rows)} candidate rows")
+    out = []
+    for row in rows:
+        vsx_type = (row.get("Type") or "").strip()
+        mag_max = num(row.get("max"))
+        mag_min = num(row.get("min"))
+        if mag_max is None or (row.get("l_max") or "").strip() == "<":
+            continue
+        band_max = (row.get("n_max") or "").strip()
+        band_min = (row.get("n_min") or "").strip()
+        if (row.get("f_min") or "").strip() == "(":
+            amp = mag_min
+        elif mag_min is not None and (not band_min or band_min == band_max):
+            amp = mag_min - mag_max
+        else:
+            amp = None
+        if amp is not None and amp < 0.3:
+            continue  # barely variable in VSX: not worth monitoring
+        if vsx_type.upper().startswith("AGN") and (amp is None or amp < 1.0):
+            continue  # VSX files some blazars (3C 273, 3C 454.3) as AGN; keep only the strongly variable ones
+        out.append([
+            row["Name"].strip(), vsx_type, "BLZ", round(num(row["RAJ2000"]), 5), round(num(row["DEJ2000"]), 5),
+            round(mag_max, 2), None if amp is None else round(amp, 3), band_max, None, None, None,
+        ])
+    out.sort(key=lambda r: (r[5], r[0]))
+    write("blazars.json", {
+        "generated": now_iso(),
+        "sources": ["AAVSO International Variable Star Index (VSX), Watson et al. 2006; via VizieR B/vsx"],
+        "notes": "BL Lac objects and variable quasars (VSX types BLLAC, QSO, and AGN with >= 1 mag range); max is the brightest catalogued state, amp the catalogued range. Same fields as variables.json.",
+        "fields": ["name", "type", "cls", "ra", "dec", "max", "amp", "band", "period", "epoch", "dur"],
+        "rows": out,
+    })
+
+
 # --------------------------------------------------------------------------- deep-sky objects
 
 DSO_TYPES = {
@@ -401,7 +474,7 @@ def build_dso():
     })
 
 
-BUILDERS = {"exo": build_exoplanets, "vsx": build_variables, "dso": build_dso}
+BUILDERS = {"exo": build_exoplanets, "vsx": build_variables, "blz": build_blazars, "dso": build_dso}
 DURATION_FETCH_LIMIT = 0
 
 if __name__ == "__main__":

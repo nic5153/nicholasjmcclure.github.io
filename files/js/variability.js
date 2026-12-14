@@ -18,15 +18,16 @@
         transit: { label: 'Exoplanet transit', color: 'var(--c-transit)', hex: '#8fd3ff' },
         eclipse: { label: 'Eclipsing binary', color: 'var(--c-eclipse)', hex: '#b7a6ff' },
         pulsator: { label: 'Pulsating star', color: 'var(--c-pulsator)', hex: '#f3c45a' },
-        cv: { label: 'Cataclysmic variable', color: 'var(--c-cv)', hex: '#f59fb8' }
+        cv: { label: 'Cataclysmic variable', color: 'var(--c-cv)', hex: '#f59fb8' },
+        blazar: { label: 'Blazar', color: 'var(--c-blazar, #7fe0c4)', hex: '#7fe0c4' }
     };
-    const VSX_GROUP = { EA: 'eclipse', EB: 'eclipse', EW: 'eclipse', CVE: 'cv', CV: 'cv', RR: 'pulsator', DS: 'pulsator', CEP: 'pulsator' };
+    const VSX_GROUP = { EA: 'eclipse', EB: 'eclipse', EW: 'eclipse', CVE: 'cv', CV: 'cv', RR: 'pulsator', DS: 'pulsator', CEP: 'pulsator', BLZ: 'blazar' };
     const CLASS_LABEL = {
         TRANSIT: 'Transiting exoplanet', EA: 'Detached eclipsing binary', EB: 'β Lyrae-type eclipsing binary',
         EW: 'Contact binary (W UMa)', CVE: 'Eclipsing cataclysmic variable', CV: 'Cataclysmic variable',
-        RR: 'RR Lyrae star', DS: 'δ Scuti / SX Phoenicis star', CEP: 'Cepheid'
+        RR: 'RR Lyrae star', DS: 'δ Scuti / SX Phoenicis star', CEP: 'Cepheid', BLZ: 'Blazar / variable AGN'
     };
-    const SHORTLIST_SIZE = { transit: 8, eclipse: 8, pulsator: 6, cv: 4 };
+    const SHORTLIST_SIZE = { transit: 8, eclipse: 8, pulsator: 6, cv: 4, blazar: 3 };
     const PAGE_SIZE = 60;
 
     const state = {
@@ -118,10 +119,12 @@
     // ------------------------------------------------------------------ catalogs
 
     async function loadCatalogs() {
-        const [planets, variables] = await Promise.all([
+        const [planets, variables, blazars] = await Promise.all([
             fetch('files/data/exoplanets.json').then(r => r.json()),
-            fetch('files/data/variables.json').then(r => r.json())
+            fetch('files/data/variables.json').then(r => r.json()),
+            fetch('files/data/blazars.json').then(r => r.json()).catch(() => ({ fields: [], rows: [] }))
         ]);
+        variables.rows = variables.rows.concat(blazars.fields.length ? blazars.rows : []);
         state.catalogDates = { planets: planets.generated, variables: variables.generated };
         const toObjects = data => data.rows.map(row => Object.fromEntries(data.fields.map((field, i) => [field, row[i]])));
         const targets = [];
@@ -221,6 +224,7 @@
         else if (r.cls === 'CEP') weight = 0.55;
         else if (r.cls === 'CVE') weight = 1.15;
         else if (r.cls === 'CV') weight = 0.9;
+        else if (r.cls === 'BLZ') weight = 0.9;
         const verdictFactor = { go: 1, marginal: 0.55, skip: 0.1 }[r.verdict];
         return (0.45 * snrPart + 0.25 * cov + 0.2 * altPart + 0.1 * moonPart) * weight * verdictFactor * catalogQuality(r);
     }
@@ -317,7 +321,7 @@
         const s = target.d;
         if (s.cls === 'EA' || s.cls === 'EB' || s.cls === 'EW' || s.cls === 'CVE') return evalEclipse(target, grid, trk, out);
         if (s.cls === 'RR') return evalRR(target, grid, trk, out);
-        return evalRun(target, grid, trk, out);
+        return evalRun(target, grid, trk, out); // DS, CEP, non-eclipsing CVs and blazars
     }
 
     /**
@@ -481,7 +485,15 @@
         }
     }
 
-    /** δ Scuti, Cepheids and non-eclipsing CVs: a continuous run placed around culmination. */
+    /**
+     * Typical brightness of a blazar: VSX gives the brightest flare and the catalogued range, and these
+     * sources spend most of their time well below the flare peak, so plan for 40% down the range.
+     */
+    function blazarMag(s) {
+        return s.max + 0.4 * (s.amp ?? 2);
+    }
+
+    /** δ Scuti, Cepheids, non-eclipsing CVs and blazars: a continuous run placed around culmination. */
     function evalRun(target, grid, trk, out) {
         const s = target.d;
         const P = s.period;
@@ -490,7 +502,20 @@
         let magFaint = s.max + (s.amp ?? 0.1);
         let depth = 1 - Math.pow(10, -0.4 * (s.amp ?? 0.1));
         let depthText = `${fmt(s.amp, 2)} mag`;
-        if (s.cls === 'DS') {
+        if (s.cls === 'BLZ') {
+            // Intra-night (micro)variability run: blazars change by a few hundredths of a magnitude over
+            // an hour or two, so the run must reach ~0.05 mag per 10-minute bin.  The same night also
+            // gives a monitoring point for the long-term (AAVSO / WEBT) light curve.
+            need = 2 / 24;
+            tMax = 120;
+            bin = 600;
+            kind = 'Monitoring run';
+            mag = blazarMag(s);
+            magFaint = mag;
+            depth = 1 - Math.pow(10, -0.4 * 0.05);
+            depthText = '~0.05 mag';
+            note = `Typical brightness assumed V≈${fmt(mag, 1)} (catalogued ${fmt(s.max, 1)}–${fmt(s.max + (s.amp ?? 0), 1)}); blazars flare and fade by magnitudes, so check the latest AAVSO brightness`;
+        } else if (s.cls === 'DS') {
             need = P <= 0.25 ? Math.max(1.2 * P, 1 / 24) : 3 / 24;
             tMax = clamp(P * 86400 / 60, 5, 60);
             bin = clamp(P * 86400 / 30, 60, 300);
@@ -526,7 +551,7 @@
             kind, t: center, start, end, durationH: span * 24, isRun: true,
             contacts: [{ label: 'Run start', jd: start }, { label: 'Run end', jd: end }],
             depth, depthText, magValue: mag,
-            magText: s.cls === 'CV' ? `V≈${fmt(mag, 1)} q` : `${s.band || 'V'} ${fmt(s.max, 1)}`,
+            magText: s.cls === 'CV' ? `V≈${fmt(mag, 1)} q` : s.cls === 'BLZ' ? `V≈${fmt(mag, 1)} typ.` : `${s.band || 'V'} ${fmt(s.max, 1)}`,
             ephem: { sigmaMin: null, cycles: null, source: 'VSX' }
         });
         if (s.cls === 'DS' && Number.isFinite(s.epoch)) {
@@ -538,13 +563,15 @@
             }
             r.contacts.sort((a, b) => a.jd - b.jd);
         }
+        const blazar = s.cls === 'BLZ';
         if (span >= need - MIN) {
             r.coverage = 'run';
-            r.reasons.push({ level: 'good', text: note });
+            r.reasons.push({ level: 'good', text: blazar ? `${A.formatDuration(need * 24)} run for intra-night variability, plus a monitoring point` : note });
+            if (blazar) r.reasons.push({ level: 'info', text: note });
         } else {
             r.coverage = 'partial';
             r.reasons.push({ level: 'warn', text: `Only ${A.formatDuration(span * 24)} available (want ${A.formatDuration(need * 24)})` });
-            if (s.cls === 'CV') r.reasons.push({ level: 'info', text: note });
+            if (s.cls === 'CV' || blazar) r.reasons.push({ level: 'info', text: note });
         }
         if (s.cls === 'CV' && span >= need - MIN) r.reasons.push({ level: 'info', text: 'Look for flickering, orbital humps or superhumps' });
         const { cond, plan } = photometry(grid, trk, center, { mag, magFaint, tMax });
@@ -680,7 +707,9 @@
         const planned = planIds().includes(r.id);
         const sub = r.group === 'transit'
             ? `${esc(r.target.d.host || 'Host')} · P ${fmt(r.period, 3)} d`
-            : `${esc(r.target.d.type)} · P ${r.period < 1 ? A.formatDuration(r.period * 24) : `${fmt(r.period, 3)} d`}`;
+            : !(r.period > 0)
+                ? `${esc(r.target.d.type)} · aperiodic`
+                : `${esc(r.target.d.type)} · P ${r.period < 1 ? A.formatDuration(r.period * 24) : `${fmt(r.period, 3)} d`}`;
         const extra = (r.siblings > 0 ? ` · +${r.siblings} more tonight` : '') + (isQueued(r.key) && state.tab !== 'queue' ? ' · queued' : '');
         const p = r.plan;
         return `<tr data-id="${esc(r.id)}" class="${r.id === state.selectedId ? 'is-selected' : ''}">
@@ -823,8 +852,12 @@
             const amp = r.depth;
             return 1 - amp + amp * clamp(b, 0, 1);
         }
-        // CV flickering: smooth pseudo-random variation
         const s = tt * 1440;
+        if (r.cls === 'BLZ') {
+            // Blazar microvariability: slow, smooth drifts of a few hundredths of a magnitude
+            return 1 + 0.025 * Math.sin(s / 41) + 0.012 * Math.sin(s / 13 + 1.7);
+        }
+        // CV flickering: smooth pseudo-random variation
         return 1 + 0.04 * Math.sin(s / 3.1) + 0.025 * Math.sin(s / 1.3 + 1) + 0.015 * Math.sin(s / 0.47 + 2);
     }
 
@@ -890,6 +923,55 @@
             links.push([`https://www.aavso.org/LCGv2/?star=${encodeURIComponent(r.name)}`, 'AAVSO light curve']);
         }
         return links.map(([href, label]) => `<a class="btn btn-sm" href="${href}" target="_blank" rel="noopener">${label}</a>`).join('');
+    }
+
+    /**
+     * Ask AAVSO (VSX API, CORS-enabled) for the last 30 days of observations and summarise the current
+     * state: latest magnitude per band, change against the 30-day median, and for CVs whether the star
+     * sits in the bright half of its range (outburst / high state).  One request per click: VSX
+     * rate-limits bulk use.
+     */
+    async function latestAavso(r, out) {
+        out.textContent = 'Asking AAVSO…';
+        const jdNow = A.jdFromMs(Date.now());
+        const url = `https://vsx.aavso.org/index.php?${new URLSearchParams({ view: 'api.object', ident: r.name, data: '500', fromjd: (jdNow - 30).toFixed(1), format: 'json' })}`;
+        try {
+            const response = await fetch(url);
+            if (response.status === 405 || response.status === 429) throw new Error('AAVSO is limiting requests right now; try again in a few minutes');
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const o = (await response.json()).VSXObject || {};
+            const obs = (o.Data?.Observation || []).filter(x => !x.FainterThan && Number.isFinite(Number(x.Mag)))
+                .map(x => ({ jd: Number(x.JD), mag: Number(x.Mag), band: x.Band }));
+            if (!obs.length) { out.textContent = 'No AAVSO observations in the last 30 days.'; return; }
+            obs.sort((a, b) => b.jd - a.jd);
+            const ago = days => (days < 1 ? `${Math.max(1, Math.round(days * 24))} h ago` : `${days.toFixed(1)} d ago`);
+            const median = list => { const v = list.slice().sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
+            const latestByBand = {};
+            for (const x of obs) if (!latestByBand[x.band] && obs[0].jd - x.jd < 3) latestByBand[x.band] = x;
+            const parts = Object.values(latestByBand).slice(0, 4).map(x => `${esc(x.band)} ${x.mag.toFixed(2)} (${ago(jdNow - x.jd)})`);
+            // Trend in the best-sampled visual-like band: last 1.5 days against the 30-day median.
+            const band = ['V', 'CV', 'TG', 'Vis.', 'R', 'CR'].find(b => obs.filter(x => x.band === b).length >= 3);
+            let trend = '';
+            let stateText = '';
+            if (band) {
+                const inBand = obs.filter(x => x.band === band);
+                const recentJd = inBand[0].jd;
+                const now = median(inBand.filter(x => recentJd - x.jd < 1.5).map(x => x.mag));
+                const month = median(inBand.map(x => x.mag));
+                const delta = month - now;
+                trend = Math.abs(delta) < 0.15 ? ` Steady in ${band} over 30 days (median ${month.toFixed(2)}).`
+                    : ` ${Math.abs(delta).toFixed(2)} mag ${delta > 0 ? 'brighter' : 'fainter'} than its 30-day ${band} median (${month.toFixed(2)}).`;
+                const max = parseFloat(o.MaxMag);
+                const min = parseFloat(o.MinMag);
+                if (r.group === 'cv' && Number.isFinite(max) && Number.isFinite(min) && min > max) {
+                    const up = (min - now) / (min - max);
+                    stateText = up >= 0.5 ? ' <strong>Bright: in outburst or a high state.</strong>' : ' Near quiescence.';
+                }
+            }
+            out.innerHTML = `Latest: ${parts.join(' · ')}.${trend} Catalogue range ${esc(o.MaxMag || '?')} to ${esc(o.MinMag || '?')}.${stateText}`;
+        } catch (error) {
+            out.textContent = `Could not get AAVSO data (${error.message}). Use the AAVSO light curve link instead.`;
+        }
     }
 
     function renderDetail(r) {
@@ -967,10 +1049,14 @@
                 <dl class="kv">
                     <dt>RA / Dec (J2000)</dt><dd>${A.formatRa(r.ra, 1)} ${A.formatDec(r.dec, 0)}</dd>
                     <dt>RA / Dec (of date)</dt><dd>${A.formatRa(pNow.ra, 1)} ${A.formatDec(pNow.dec, 0)}</dd>
-                    <dt>Period</dt><dd>${r.period < 1 ? `${fmt(r.period * 24, 3)} h` : `${fmt(r.period, 5)} d`}</dd>
+                    <dt>Period</dt><dd>${!(r.period > 0) ? 'none (aperiodic)' : r.period < 1 ? `${fmt(r.period * 24, 3)} h` : `${fmt(r.period, 5)} d`}</dd>
                     ${ephem}
                 </dl>
                 <div class="link-row" style="margin-top: 12px;">${linksFor(r)}</div>
+                ${r.group === 'transit' ? '' : `<div style="margin-top: 10px;">
+                    <button class="btn btn-sm" type="button" data-aavso-latest="${esc(r.id)}">Latest AAVSO brightness</button>
+                    <p class="small" id="aavso-latest" style="margin-top: 8px;"></p>
+                </div>`}
             </div>
             <div class="detail-section">
                 <div class="row">
@@ -1143,6 +1229,12 @@
             }
         });
         document.addEventListener('click', event => {
+            const aavso = event.target.closest('[data-aavso-latest]');
+            if (aavso) {
+                const r = state.results.find(x => x.id === aavso.dataset.aavsoLatest);
+                if (r) latestAavso(r, $('aavso-latest'));
+                return;
+            }
             const queue = event.target.closest('[data-queue]');
             if (queue) { event.stopPropagation(); toggleQueue(queue.dataset.queue); return; }
             const next = event.target.closest('[data-next]');
@@ -1181,7 +1273,7 @@
         window.__nightVector = state; // handy for inspecting results from the console
         bind();
         const hashTab = location.hash.replace('#', '');
-        if (['transit', 'eclipse', 'pulsator', 'cv', 'queue'].includes(hashTab)) {
+        if (['transit', 'eclipse', 'pulsator', 'cv', 'blazar', 'queue'].includes(hashTab)) {
             state.tab = hashTab;
             document.querySelectorAll('#tabs [data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === hashTab)));
         }

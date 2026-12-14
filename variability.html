@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Variability Analysis | NightVector</title>
-    <meta name="description" content="Tonight's exoplanet transits, eclipsing-binary minima, pulsating stars and cataclysmic variables that a specific telescope and camera can actually capture.">
+    <meta name="description" content="Tonight's exoplanet transits, eclipsing-binary minima, pulsating stars, cataclysmic variables and blazars that a specific telescope and camera can actually capture.">
     <link rel="icon" href="files/favicon.svg" type="image/svg+xml">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +20,7 @@
             <div>
                 <p class="eyebrow">NightVector &middot; Time-series photometry</p>
                 <h1>Variability Analysis</h1>
-                <p>Exoplanet transits, eclipsing-binary minima, pulsating stars and cataclysmic variables for the selected night, checked against your site, sky and rig. Only targets the camera can actually measure are listed by default.</p>
+                <p>Exoplanet transits, eclipsing-binary minima, pulsating stars, cataclysmic variables and blazars for the selected night, checked against your site, sky and rig. Only targets the camera can actually measure are listed by default.</p>
             </div>
             <div class="night-picker">
                 <button class="btn btn-icon" id="prev-night" type="button" aria-label="Previous night">&larr;</button>
@@ -37,28 +37,28 @@
         <section class="context-strip" aria-label="Night summary">
             <div class="stat clickable" id="ctx-site" title="Change site in Setup">
                 <div class="label">Site</div>
-                <div class="value" id="ctx-site-name">â€”</div>
-                <div class="sub" id="ctx-site-sub">â€”</div>
+                <div class="value" id="ctx-site-name">—</div>
+                <div class="sub" id="ctx-site-sub">—</div>
             </div>
             <div class="stat">
                 <div class="label" id="ctx-dark-label">Dark window</div>
-                <div class="value" id="ctx-dark">â€”</div>
-                <div class="sub" id="ctx-dark-sub">â€”</div>
+                <div class="value" id="ctx-dark">—</div>
+                <div class="sub" id="ctx-dark-sub">—</div>
             </div>
             <div class="stat">
                 <div class="label">Moon</div>
-                <div class="value" id="ctx-moon">â€”</div>
-                <div class="sub" id="ctx-moon-sub">â€”</div>
+                <div class="value" id="ctx-moon">—</div>
+                <div class="sub" id="ctx-moon-sub">—</div>
             </div>
             <div class="stat">
                 <div class="label">Clouds (forecast)</div>
-                <div class="value" id="ctx-weather">â€”</div>
+                <div class="value" id="ctx-weather">—</div>
                 <div class="cloud-strip" id="ctx-cloud-strip" aria-hidden="true"></div>
             </div>
             <div class="stat clickable" id="ctx-rig" title="Change rig in Setup">
                 <div class="label">Rig</div>
-                <div class="value" id="ctx-rig-name">â€”</div>
-                <div class="sub" id="ctx-rig-sub">â€”</div>
+                <div class="value" id="ctx-rig-name">—</div>
+                <div class="sub" id="ctx-rig-sub">—</div>
             </div>
         </section>
 
@@ -71,6 +71,7 @@
                         <button type="button" data-tab="eclipse" aria-pressed="false">Eclipsing binaries <span class="count" data-count="eclipse"></span></button>
                         <button type="button" data-tab="pulsator" aria-pressed="false">Pulsators <span class="count" data-count="pulsator"></span></button>
                         <button type="button" data-tab="cv" aria-pressed="false">Cataclysmic <span class="count" data-count="cv"></span></button>
+                        <button type="button" data-tab="blazar" aria-pressed="false">Blazars <span class="count" data-count="blazar"></span></button>
                         <button type="button" data-tab="queue" aria-pressed="false">My queue <span class="count" data-count="queue"></span></button>
                     </div>
                     <div class="right">
@@ -109,7 +110,7 @@
                     <div id="list-empty" class="empty-state hidden"></div>
                 </div>
                 <div class="list-foot">
-                    <span id="list-status">Loading catalogsâ€¦</span>
+                    <span id="list-status">Loading catalogs…</span>
                     <button class="btn btn-sm hidden" id="show-more" type="button">Show more</button>
                 </div>
             </section>
@@ -155,12 +156,13 @@
                             <li>The whole required window (transit plus baselines, or the eclipse minimum, or a full pulsation cycle) must lie in darkness (Sun below your limit) with the target above your minimum altitude and horizon mask.</li>
                             <li>Transit windows are padded by the propagated ephemeris uncertainty (up to 45 min). Predictions convert BJD<sub>TDB</sub> / HJD to UTC including the light-time correction.</li>
                             <li>Eclipse durations come from VSX; where VSX has none, a period-based estimate is used and flagged.</li>
+                            <li><strong>Blazars</strong> have no ephemeris: each gets a 2-hour run around its highest point, judged on whether 10-minute bins reach the ~0.05 mag needed to see intra-night variability. Brightness is assumed 40% of the way down the catalogued range, because blazars flare and fade by magnitudes: use "Latest AAVSO brightness" on the target for its current state.</li>
                         </ul>
                         <h3>Sources</h3>
                         <ul>
                             <li>Transiting planets: <a href="https://www.exoclock.space" target="_blank" rel="noopener">ExoClock</a> ephemerides (Kokori et al. 2023) and the <a href="https://exoplanetarchive.ipac.caltech.edu/" target="_blank" rel="noopener">NASA Exoplanet Archive</a>.</li>
-                            <li>Variable stars: the AAVSO <a href="https://vsx.aavso.org" target="_blank" rel="noopener">International Variable Star Index (VSX)</a>.</li>
-                            <li>Weather: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>. Catalog snapshot dates: <span id="catalog-dates">â€”</span>.</li>
+                            <li>Variable stars and blazars: the AAVSO <a href="https://vsx.aavso.org" target="_blank" rel="noopener">International Variable Star Index (VSX)</a>; latest brightness from AAVSO observations on request.</li>
+                            <li>Weather: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>. Catalog snapshot dates: <span id="catalog-dates">—</span>.</li>
                         </ul>
                         <p class="xsmall dim">Estimates are for planning. Confirm exposure with a test frame and check comparison stars before committing a night.</p>
                     </div>
